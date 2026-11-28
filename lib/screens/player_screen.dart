@@ -23,6 +23,7 @@ class PlayerScreen extends StatefulWidget {
 class _PlayerScreenState extends State<PlayerScreen>
     with WidgetsBindingObserver {
   InAppWebViewController? _controller;
+  int? _popupWindowId;
   bool _isLoading = true;
   bool _handlingPopup = false;
   bool _canGoBack = false;
@@ -79,42 +80,28 @@ class _PlayerScreenState extends State<PlayerScreen>
     InAppWebViewController controller,
     CreateWindowAction action,
   ) async {
-    final newWindowUrl = action.request.url;
-
-    if (newWindowUrl == null ||
-        (newWindowUrl.scheme != 'http' && newWindowUrl.scheme != 'https') ||
-        _handlingPopup) {
+    final popupUrl = action.request.url;
+    if (action.windowId == null ||
+        popupUrl == null ||
+        (popupUrl.scheme != 'http' && popupUrl.scheme != 'https') ||
+        _popupWindowId != null) {
       return false;
     }
 
-    _handlingPopup = true;
+    // Keep the original embed alive below a real secondary WebView.
     if (mounted) {
       setState(() {
-        _isLoading = true;
+        _popupWindowId = action.windowId;
         _error = null;
       });
     }
-
-    try {
-      await controller.loadUrl(
-        urlRequest: URLRequest(url: newWindowUrl),
-      );
-      await _simulateLifecycleRecovery();
-    } catch (_) {
-      if (mounted) {
-        setState(() {
-          _isLoading = false;
-          _error = 'Não foi possível abrir o vídeo solicitado pelo player.';
-        });
-      }
-    } finally {
-      _handlingPopup = false;
-    }
-
-    // Keep the popup inside this WebView; never create an external window.
-    return false;
+    return true;
   }
 
+  void _closePopup() {
+    if (!mounted || _popupWindowId == null) return;
+    setState(() => _popupWindowId = null);
+  }
   Future<void> _refreshBackState() async {
     final controller = _controller;
     if (controller == null || !mounted) return;
@@ -133,7 +120,9 @@ class _PlayerScreenState extends State<PlayerScreen>
     _isNavigatingBack = true;
     try {
       final controller = _controller;
-      if (controller != null && await controller.canGoBack()) {
+      if (_popupWindowId != null) {
+        _closePopup();
+      } else if (controller != null && await controller.canGoBack()) {
         await controller.goBack();
         await _refreshBackState();
       } else if (mounted) {
@@ -168,11 +157,6 @@ class _PlayerScreenState extends State<PlayerScreen>
       child: Scaffold(
       backgroundColor: Colors.black,
       appBar: AppBar(
-        leading: IconButton(
-          tooltip: _canGoBack ? 'Voltar à página anterior' : 'Fechar player',
-          icon: const Icon(Icons.arrow_back),
-          onPressed: _handleBack,
-        ),
         backgroundColor: Colors.black,
         title: Text(
           widget.channel.name,
@@ -227,6 +211,38 @@ class _PlayerScreenState extends State<PlayerScreen>
               });
             },
           ),
+          if (_popupWindowId != null)
+            Positioned.fill(
+              child: Stack(
+                children: [
+                  InAppWebView(
+                    windowId: _popupWindowId,
+                    initialSettings: InAppWebViewSettings(
+                      supportMultipleWindows: true,
+                      javaScriptEnabled: true,
+                      mediaPlaybackRequiresUserGesture: false,
+                    ),
+                    onCloseWindow: (controller) => _closePopup(),
+                  ),
+                  Positioned(
+                    top: 12,
+                    right: 12,
+                    child: SafeArea(
+                      child: Material(
+                        color: Colors.black87,
+                        shape: const CircleBorder(),
+                        elevation: 6,
+                        child: IconButton(
+                          tooltip: 'Fechar janela e voltar ao vídeo',
+                          onPressed: _closePopup,
+                          icon: const Icon(Icons.close_rounded, color: Colors.white, size: 26),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           if (_isLoading)
             const Positioned.fill(
               child: ColoredBox(
