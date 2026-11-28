@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
@@ -17,12 +20,58 @@ class PlayerScreen extends StatefulWidget {
   State<PlayerScreen> createState() => _PlayerScreenState();
 }
 
-class _PlayerScreenState extends State<PlayerScreen> {
+class _PlayerScreenState extends State<PlayerScreen>
+    with WidgetsBindingObserver {
   InAppWebViewController? _controller;
   bool _isLoading = true;
+  bool _handlingPopup = false;
   String? _error;
 
   WebUri get _initialUri => WebUri(widget.server.embedUrl);
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && Platform.isAndroid) {
+      unawaited(_resumeAndroidWebView());
+    }
+  }
+
+  Future<void> _resumeAndroidWebView() async {
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    if (!mounted) return;
+
+    final controller = _controller;
+    if (controller == null) return;
+
+    try {
+      await controller.android?.resumeTimers();
+    } catch (_) {
+      // The WebView may already be disposed while the route is closing.
+    }
+  }
+
+  /// Runs the observer's pause/resume recovery path after a popup navigation.
+  ///
+  /// This is an app-side callback simulation only. It does not change the
+  /// Android Activity lifecycle or the page's document.visibilityState.
+  Future<void> _simulateLifecycleRecovery() async {
+    didChangeAppLifecycleState(AppLifecycleState.paused);
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    if (!mounted) return;
+    didChangeAppLifecycleState(AppLifecycleState.resumed);
+  }
 
   Future<bool> _handleCreateWindow(
     InAppWebViewController controller,
@@ -30,22 +79,37 @@ class _PlayerScreenState extends State<PlayerScreen> {
   ) async {
     final newWindowUrl = action.request.url;
 
-    if (newWindowUrl != null &&
-        (newWindowUrl.scheme == 'http' || newWindowUrl.scheme == 'https')) {
-      if (mounted) {
-        setState(() {
-          _isLoading = true;
-          _error = null;
-        });
-      }
+    if (newWindowUrl == null ||
+        (newWindowUrl.scheme != 'http' && newWindowUrl.scheme != 'https') ||
+        _handlingPopup) {
+      return false;
+    }
 
-      // Reuse this WebView instead of allowing Android to open another window.
+    _handlingPopup = true;
+    if (mounted) {
+      setState(() {
+        _isLoading = true;
+        _error = null;
+      });
+    }
+
+    try {
       await controller.loadUrl(
         urlRequest: URLRequest(url: newWindowUrl),
       );
+      await _simulateLifecycleRecovery();
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+          _error = 'Não foi possível abrir o vídeo solicitado pelo player.';
+        });
+      }
+    } finally {
+      _handlingPopup = false;
     }
 
-    // The popup was handled in the current WebView; do not create a second one.
+    // Keep the popup inside this WebView; never create an external window.
     return false;
   }
 
