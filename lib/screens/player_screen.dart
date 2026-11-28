@@ -56,7 +56,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     if (controller == null) return;
 
     try {
-      await controller.android?.resumeTimers();
+      await controller.resumeTimers();
     } catch (_) {
       // The WebView may already be disposed while the route is closing.
     }
