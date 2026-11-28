@@ -18,8 +18,11 @@ class PlayerScreen extends StatefulWidget {
 }
 
 class _PlayerScreenState extends State<PlayerScreen> {
+  InAppWebViewController? _controller;
   bool _isLoading = true;
   String? _error;
+
+  WebUri get _initialUri => WebUri(widget.server.embedUrl);
 
   Future<bool> _handleCreateWindow(
     InAppWebViewController controller,
@@ -44,6 +47,18 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
     // The popup was handled in the current WebView; do not create a second one.
     return false;
+  }
+
+  Future<void> _reloadPlayer() async {
+    if (mounted) {
+      setState(() {
+        _error = null;
+        _isLoading = true;
+      });
+    }
+    await _controller?.loadUrl(
+      urlRequest: URLRequest(url: _initialUri),
+    );
   }
 
   @override
@@ -71,16 +86,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
       body: Stack(
         children: [
           InAppWebView(
-            initialUrlRequest: URLRequest(
-              url: WebUri(widget.server.embedUrl),
-            ),
+            initialUrlRequest: URLRequest(url: _initialUri),
             initialSettings: InAppWebViewSettings(
               supportMultipleWindows: true,
               mediaPlaybackRequiresUserGesture: false,
               javaScriptEnabled: true,
             ),
             onWebViewCreated: (controller) {
-              // The initial request is loaded by InAppWebView.
+              _controller = controller;
             },
             onCreateWindow: _handleCreateWindow,
             onLoadStart: (controller, url) {
@@ -95,7 +108,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
               setState(() => _isLoading = false);
             },
             onReceivedError: (controller, request, error) {
-              if (!mounted || !request.isForMainFrame) return;
+              if (!mounted || request.isForMainFrame != true) return;
               setState(() {
                 _isLoading = false;
                 _error =
@@ -135,14 +148,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         ),
                         const SizedBox(height: 16),
                         FilledButton.icon(
-                          onPressed: () {
-                            setState(() {
-                              _error = null;
-                              _isLoading = true;
-                            });
-                            // Reload the configured embed URL on retry.
-                            // The WebView controller is obtained from the widget below.
-                          },
+                          onPressed: _reloadPlayer,
                           icon: const Icon(Icons.refresh),
                           label: const Text('Recarregar'),
                         ),
