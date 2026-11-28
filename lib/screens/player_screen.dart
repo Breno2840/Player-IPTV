@@ -25,6 +25,8 @@ class _PlayerScreenState extends State<PlayerScreen>
   InAppWebViewController? _controller;
   bool _isLoading = true;
   bool _handlingPopup = false;
+  bool _canGoBack = false;
+  bool _isNavigatingBack = false;
   String? _error;
 
   WebUri get _initialUri => WebUri(widget.server.embedUrl);
@@ -113,6 +115,37 @@ class _PlayerScreenState extends State<PlayerScreen>
     return false;
   }
 
+  Future<void> _refreshBackState() async {
+    final controller = _controller;
+    if (controller == null || !mounted) return;
+    try {
+      final canGoBack = await controller.canGoBack();
+      if (mounted && canGoBack != _canGoBack) {
+        setState(() => _canGoBack = canGoBack);
+      }
+    } catch (_) {
+      // Ignore transient WebView state while it is being disposed.
+    }
+  }
+
+  Future<void> _handleBack() async {
+    if (_isNavigatingBack || !mounted) return;
+    _isNavigatingBack = true;
+    try {
+      final controller = _controller;
+      if (controller != null && await controller.canGoBack()) {
+        await controller.goBack();
+        await _refreshBackState();
+      } else if (mounted) {
+        Navigator.of(context).pop();
+      }
+    } catch (_) {
+      if (mounted) Navigator.of(context).pop();
+    } finally {
+      _isNavigatingBack = false;
+    }
+  }
+
   Future<void> _reloadPlayer() async {
     if (mounted) {
       setState(() {
@@ -127,9 +160,19 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop) unawaited(_handleBack());
+      },
+      child: Scaffold(
       backgroundColor: Colors.black,
       appBar: AppBar(
+        leading: IconButton(
+          tooltip: _canGoBack ? 'Voltar à página anterior' : 'Fechar player',
+          icon: const Icon(Icons.arrow_back),
+          onPressed: _handleBack,
+        ),
         backgroundColor: Colors.black,
         title: Text(
           widget.channel.name,
@@ -170,6 +213,10 @@ class _PlayerScreenState extends State<PlayerScreen>
             onLoadStop: (controller, url) {
               if (!mounted) return;
               setState(() => _isLoading = false);
+              unawaited(_refreshBackState());
+            },
+            onUpdateVisitedHistory: (controller, url, isReload) {
+              unawaited(_refreshBackState());
             },
             onReceivedError: (controller, request, error) {
               if (!mounted || request.isForMainFrame != true) return;
@@ -223,6 +270,7 @@ class _PlayerScreenState extends State<PlayerScreen>
               ),
             ),
         ],
+      ),
       ),
     );
   }
