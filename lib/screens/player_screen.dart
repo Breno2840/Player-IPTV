@@ -25,7 +25,6 @@ class _PlayerScreenState extends State<PlayerScreen>
   InAppWebViewController? _controller;
   int? _popupWindowId;
   bool _isLoading = true;
-  bool _handlingPopup = false;
   bool _canGoBack = false;
   bool _isNavigatingBack = false;
   String? _error;
@@ -65,24 +64,12 @@ class _PlayerScreenState extends State<PlayerScreen>
     }
   }
 
-  /// Runs the observer's pause/resume recovery path after a popup navigation.
-  ///
-  /// This is an app-side callback simulation only. It does not change the
-  /// Android Activity lifecycle or the page's document.visibilityState.
-  Future<void> _simulateLifecycleRecovery() async {
-    didChangeAppLifecycleState(AppLifecycleState.paused);
-    await Future<void>.delayed(const Duration(milliseconds: 300));
-    if (!mounted) return;
-    didChangeAppLifecycleState(AppLifecycleState.resumed);
-  }
-
   Future<bool> _handleCreateWindow(
     InAppWebViewController controller,
     CreateWindowAction action,
   ) async {
     final popupUrl = action.request.url;
-    if (action.windowId == null ||
-        popupUrl == null ||
+    if (popupUrl == null ||
         (popupUrl.scheme != 'http' && popupUrl.scheme != 'https') ||
         _popupWindowId != null) {
       return false;
