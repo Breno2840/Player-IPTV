@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import '../models/channel.dart';
@@ -29,8 +30,109 @@ class _PlayerScreenState extends State<PlayerScreen>
   bool _canGoBack = false;
   bool _isNavigatingBack = false;
   String? _error;
+  final List<String> _navigationLog = <String>[];
 
   WebUri get _initialUri => WebUri(widget.server.embedUrl);
+
+  void _logNavigation(String event, {WebUri? url, String? details}) {
+    final time = DateTime.now().toIso8601String().substring(11, 23);
+    final line = [
+      time,
+      event,
+      if (url != null) url.toString(),
+      if (details != null && details.isNotEmpty) details,
+    ].join(' | ');
+    _navigationLog.add(line);
+    if (_navigationLog.length > 250) {
+      _navigationLog.removeAt(0);
+    }
+  }
+
+  Future<void> _showNavigationLog() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF171717),
+      builder: (sheetContext) => SafeArea(
+        child: SizedBox(
+          height: MediaQuery.of(sheetContext).size.height * 0.78,
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 14, 8, 8),
+                child: Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'Diagnóstico de navegação',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 18,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Copiar registros',
+                      onPressed: _navigationLog.isEmpty
+                          ? null
+                          : () {
+                              Clipboard.setData(
+                                ClipboardData(text: _navigationLog.join('\\n')),
+                              );
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text('Registros copiados'),
+                                ),
+                              );
+                            },
+                      icon: const Icon(Icons.copy, color: Colors.white),
+                    ),
+                    IconButton(
+                      tooltip: 'Limpar registros',
+                      onPressed: () {
+                        setState(_navigationLog.clear);
+                        Navigator.pop(sheetContext);
+                      },
+                      icon: const Icon(Icons.delete_outline, color: Colors.white),
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(color: Colors.white24, height: 1),
+              Expanded(
+                child: _navigationLog.isEmpty
+                    ? const Center(
+                        child: Text(
+                          'Nenhum evento registrado ainda.',
+                          style: TextStyle(color: Colors.white70),
+                        ),
+                      )
+                    : ListView.builder(
+                        reverse: true,
+                        itemCount: _navigationLog.length,
+                        itemBuilder: (context, index) => Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 5,
+                          ),
+                          child: SelectableText(
+                            _navigationLog[_navigationLog.length - 1 - index],
+                            style: const TextStyle(
+                              color: Colors.white70,
+                              fontSize: 12,
+                              fontFamily: 'monospace',
+                            ),
+                          ),
+                        ),
+                      ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   @override
   void initState() {
@@ -69,9 +171,15 @@ class _PlayerScreenState extends State<PlayerScreen>
     InAppWebViewController controller,
     CreateWindowAction action,
   ) async {
+    _logNavigation(
+      'CREATE_WINDOW',
+      url: action.request.url,
+      details: 'windowId=${action.windowId}',
+    );
     // Many embeds create the popup as about:blank first and navigate it
     // afterward. Do not reject that initial URL.
     if (_popupWindowId != null) {
+      _logNavigation('CREATE_WINDOW_REJECTED', details: 'another popup is active');
       return false;
     }
 
@@ -173,6 +281,11 @@ class _PlayerScreenState extends State<PlayerScreen>
           overflow: TextOverflow.ellipsis,
         ),
         actions: [
+          IconButton(
+            tooltip: 'Diagnóstico de navegação',
+            icon: const Icon(Icons.bug_report_outlined),
+            onPressed: _showNavigationLog,
+          ),
           if (widget.server.quality.isNotEmpty)
             Center(
               child: Text(
@@ -190,6 +303,7 @@ class _PlayerScreenState extends State<PlayerScreen>
             initialSettings: InAppWebViewSettings(
               supportMultipleWindows: true,
               javaScriptCanOpenWindowsAutomatically: true,
+              useShouldOverrideUrlLoading: true,
               mediaPlaybackRequiresUserGesture: false,
               javaScriptEnabled: true,
             ),
@@ -197,7 +311,16 @@ class _PlayerScreenState extends State<PlayerScreen>
               _controller = controller;
             },
             onCreateWindow: _handleCreateWindow,
+            shouldOverrideUrlLoading: (controller, navigationAction) async {
+              _logNavigation(
+                'NAVIGATION_REQUEST',
+                url: navigationAction.request.url,
+                details: 'mainFrame=${navigationAction.isForMainFrame}, gesture=${navigationAction.hasGesture}',
+              );
+              return NavigationActionPolicy.ALLOW;
+            },
             onLoadStart: (controller, url) {
+              _logNavigation('LOAD_START', url: url);
               if (!mounted) return;
               setState(() {
                 _isLoading = true;
@@ -205,14 +328,25 @@ class _PlayerScreenState extends State<PlayerScreen>
               });
             },
             onLoadStop: (controller, url) {
+              _logNavigation('LOAD_STOP', url: url);
               if (!mounted) return;
               setState(() => _isLoading = false);
               unawaited(_refreshBackState());
             },
             onUpdateVisitedHistory: (controller, url, isReload) {
+              _logNavigation(
+                'HISTORY_UPDATE',
+                url: url,
+                details: 'reload=$isReload',
+              );
               unawaited(_refreshBackState());
             },
             onReceivedError: (controller, request, error) {
+              _logNavigation(
+                'LOAD_ERROR',
+                url: request.url,
+                details: 'mainFrame=${request.isForMainFrame}, error=${error.description}',
+              );
               if (!mounted || request.isForMainFrame != true) return;
               setState(() {
                 _isLoading = false;
@@ -277,15 +411,36 @@ class _PlayerScreenState extends State<PlayerScreen>
                     ),
                     onWebViewCreated: (controller) {
                       _popupController = controller;
+                      _logNavigation('POPUP_WEBVIEW_CREATED', details: 'windowId=$_popupWindowId');
                       unawaited(_refreshBackState());
                     },
+                    shouldOverrideUrlLoading: (controller, navigationAction) async {
+                      _logNavigation(
+                        'POPUP_NAVIGATION_REQUEST',
+                        url: navigationAction.request.url,
+                        details: 'mainFrame=${navigationAction.isForMainFrame}, gesture=${navigationAction.hasGesture}',
+                      );
+                      return NavigationActionPolicy.ALLOW;
+                    },
+                    onLoadStart: (controller, url) {
+                      _logNavigation('POPUP_LOAD_START', url: url);
+                    },
                     onLoadStop: (controller, url) {
+                      _logNavigation('POPUP_LOAD_STOP', url: url);
                       unawaited(_refreshBackState());
                     },
                     onUpdateVisitedHistory: (controller, url, isReload) {
+                      _logNavigation(
+                        'POPUP_HISTORY_UPDATE',
+                        url: url,
+                        details: 'reload=$isReload',
+                      );
                       unawaited(_refreshBackState());
                     },
-                    onCloseWindow: (controller) => _closePopup(),
+                    onCloseWindow: (controller) {
+                      _logNavigation('POPUP_CLOSE_WINDOW');
+                      _closePopup();
+                    },
                   ),
                   Positioned(
                     top: 12,
