@@ -68,10 +68,9 @@ class _PlayerScreenState extends State<PlayerScreen>
     InAppWebViewController controller,
     CreateWindowAction action,
   ) async {
-    final popupUrl = action.request.url;
-    if (popupUrl == null ||
-        (popupUrl.scheme != 'http' && popupUrl.scheme != 'https') ||
-        _popupWindowId != null) {
+    // Many embeds create the popup as about:blank first and navigate it
+    // afterward. Do not reject that initial URL.
+    if (_popupWindowId != null) {
       return false;
     }
 
@@ -167,6 +166,7 @@ class _PlayerScreenState extends State<PlayerScreen>
             initialUrlRequest: URLRequest(url: _initialUri),
             initialSettings: InAppWebViewSettings(
               supportMultipleWindows: true,
+              javaScriptCanOpenWindowsAutomatically: true,
               mediaPlaybackRequiresUserGesture: false,
               javaScriptEnabled: true,
             ),
@@ -198,38 +198,6 @@ class _PlayerScreenState extends State<PlayerScreen>
               });
             },
           ),
-          if (_popupWindowId != null)
-            Positioned.fill(
-              child: Stack(
-                children: [
-                  InAppWebView(
-                    windowId: _popupWindowId,
-                    initialSettings: InAppWebViewSettings(
-                      supportMultipleWindows: true,
-                      javaScriptEnabled: true,
-                      mediaPlaybackRequiresUserGesture: false,
-                    ),
-                    onCloseWindow: (controller) => _closePopup(),
-                  ),
-                  Positioned(
-                    top: 12,
-                    right: 12,
-                    child: SafeArea(
-                      child: Material(
-                        color: Colors.black87,
-                        shape: const CircleBorder(),
-                        elevation: 6,
-                        child: IconButton(
-                          tooltip: 'Fechar janela e voltar ao vídeo',
-                          onPressed: _closePopup,
-                          icon: const Icon(Icons.close_rounded, color: Colors.white, size: 26),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
           if (_isLoading)
             const Positioned.fill(
               child: ColoredBox(
@@ -270,6 +238,39 @@ class _PlayerScreenState extends State<PlayerScreen>
                     ),
                   ),
                 ),
+              ),
+            ),
+          if (_popupWindowId != null)
+            Positioned.fill(
+              child: Stack(
+                children: [
+                  InAppWebView(
+                    windowId: _popupWindowId,
+                    initialSettings: InAppWebViewSettings(
+                      supportMultipleWindows: true,
+                      javaScriptCanOpenWindowsAutomatically: true,
+                      javaScriptEnabled: true,
+                      mediaPlaybackRequiresUserGesture: false,
+                    ),
+                    onCloseWindow: (controller) => _closePopup(),
+                  ),
+                  Positioned(
+                    top: 12,
+                    right: 12,
+                    child: SafeArea(
+                      child: Material(
+                        color: Colors.black87,
+                        shape: const CircleBorder(),
+                        elevation: 6,
+                        child: IconButton(
+                          tooltip: 'Fechar janela e voltar ao vídeo',
+                          onPressed: _closePopup,
+                          icon: const Icon(Icons.close_rounded, color: Colors.white, size: 26),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
         ],
