@@ -23,6 +23,7 @@ class PlayerScreen extends StatefulWidget {
 class _PlayerScreenState extends State<PlayerScreen>
     with WidgetsBindingObserver {
   InAppWebViewController? _controller;
+  InAppWebViewController? _popupController;
   int? _popupWindowId;
   bool _isLoading = true;
   bool _canGoBack = false;
@@ -86,10 +87,15 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   void _closePopup() {
     if (!mounted || _popupWindowId == null) return;
-    setState(() => _popupWindowId = null);
+    setState(() {
+      _popupWindowId = null;
+      _popupController = null;
+      _canGoBack = false;
+    });
+    unawaited(_refreshBackState());
   }
   Future<void> _refreshBackState() async {
-    final controller = _controller;
+    final controller = _popupController ?? _controller;
     if (controller == null || !mounted) return;
     try {
       final canGoBack = await controller.canGoBack();
@@ -105,14 +111,24 @@ class _PlayerScreenState extends State<PlayerScreen>
     if (_isNavigatingBack || !mounted) return;
     _isNavigatingBack = true;
     try {
-      final controller = _controller;
+      // Back must act on the topmost (popup) WebView first.
+      final popupController = _popupController;
       if (_popupWindowId != null) {
-        _closePopup();
-      } else if (controller != null && await controller.canGoBack()) {
-        await controller.goBack();
-        await _refreshBackState();
-      } else if (mounted) {
-        Navigator.of(context).pop();
+        if (popupController != null &&
+            await popupController.canGoBack()) {
+          await popupController.goBack();
+          await _refreshBackState();
+        } else {
+          _closePopup();
+        }
+      } else {
+        final controller = _controller;
+        if (controller != null && await controller.canGoBack()) {
+          await controller.goBack();
+          await _refreshBackState();
+        } else if (mounted) {
+          Navigator.of(context).pop();
+        }
       }
     } catch (_) {
       if (mounted) Navigator.of(context).pop();
@@ -144,6 +160,13 @@ class _PlayerScreenState extends State<PlayerScreen>
       backgroundColor: Colors.black,
       appBar: AppBar(
         backgroundColor: Colors.black,
+        leading: IconButton(
+          tooltip: _popupWindowId != null
+              ? 'Voltar ou fechar aba'
+              : 'Voltar à página anterior',
+          icon: const Icon(Icons.arrow_back),
+          onPressed: () => unawaited(_handleBack()),
+        ),
         title: Text(
           widget.channel.name,
           maxLines: 1,
@@ -252,6 +275,16 @@ class _PlayerScreenState extends State<PlayerScreen>
                       javaScriptEnabled: true,
                       mediaPlaybackRequiresUserGesture: false,
                     ),
+                    onWebViewCreated: (controller) {
+                      _popupController = controller;
+                      unawaited(_refreshBackState());
+                    },
+                    onLoadStop: (controller, url) {
+                      unawaited(_refreshBackState());
+                    },
+                    onUpdateVisitedHistory: (controller, url, isReload) {
+                      unawaited(_refreshBackState());
+                    },
                     onCloseWindow: (controller) => _closePopup(),
                   ),
                   Positioned(
