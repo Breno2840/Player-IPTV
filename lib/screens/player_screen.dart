@@ -355,7 +355,7 @@ class _PlayerScreenState extends State<PlayerScreen>
 
               if (_pendingIntentRedirect &&
                   navigationAction.isForMainFrame &&
-                  !navigationAction.hasGesture &&
+                  navigationAction.hasGesture != true &&
                   target != null) {
                 _pendingIntentRedirect = false;
                 if (mounted) {
@@ -454,7 +454,7 @@ class _PlayerScreenState extends State<PlayerScreen>
               child: Stack(
                 children: [
                   InAppWebView(
-                    key: ValueKey('redirect-${_redirectUrl}'),
+                    key: ValueKey('redirect-$_redirectUrl'),
                     initialUrlRequest: URLRequest(url: _redirectUrl),
                     initialSettings: InAppWebViewSettings(
                       supportMultipleWindows: true,
