@@ -26,6 +26,9 @@ class _PlayerScreenState extends State<PlayerScreen>
   InAppWebViewController? _controller;
   InAppWebViewController? _popupController;
   int? _popupWindowId;
+  WebUri? _redirectUrl;
+  InAppWebViewController? _redirectController;
+  bool _pendingIntentRedirect = false;
   bool _isLoading = true;
   bool _canGoBack = false;
   bool _isNavigatingBack = false;
@@ -202,8 +205,17 @@ class _PlayerScreenState extends State<PlayerScreen>
     });
     unawaited(_refreshBackState());
   }
+  void _closeRedirect() {
+    if (!mounted || _redirectUrl == null) return;
+    setState(() {
+      _redirectUrl = null;
+      _redirectController = null;
+    });
+    unawaited(_refreshBackState());
+  }
+
   Future<void> _refreshBackState() async {
-    final controller = _popupController ?? _controller;
+    final controller = _redirectController ?? _popupController ?? _controller;
     if (controller == null || !mounted) return;
     try {
       final canGoBack = await controller.canGoBack();
@@ -219,6 +231,19 @@ class _PlayerScreenState extends State<PlayerScreen>
     if (_isNavigatingBack || !mounted) return;
     _isNavigatingBack = true;
     try {
+      // Back atua primeiro na navegação secundária, preservando o embed original.
+      final redirectController = _redirectController;
+      if (_redirectUrl != null) {
+        if (redirectController != null &&
+            await redirectController.canGoBack()) {
+          await redirectController.goBack();
+          await _refreshBackState();
+        } else {
+          _closeRedirect();
+        }
+        return;
+      }
+
       // Back must act on the topmost (popup) WebView first.
       final popupController = _popupController;
       if (_popupWindowId != null) {
@@ -312,11 +337,38 @@ class _PlayerScreenState extends State<PlayerScreen>
             },
             onCreateWindow: _handleCreateWindow,
             shouldOverrideUrlLoading: (controller, navigationAction) async {
+              final target = navigationAction.request.url;
               _logNavigation(
                 'NAVIGATION_REQUEST',
-                url: navigationAction.request.url,
+                url: target,
                 details: 'mainFrame=${navigationAction.isForMainFrame}, gesture=${navigationAction.hasGesture}',
               );
+
+              // Intent links try to leave the WebView (often opening Chrome).
+              // Hold the following automatic top-level fallback in a separate
+              // WebView so the original embed remains alive underneath.
+              if (target?.scheme.toLowerCase() == 'intent') {
+                _pendingIntentRedirect = true;
+                _logNavigation('INTENT_INTERCEPTED', url: target);
+                return NavigationActionPolicy.CANCEL;
+              }
+
+              if (_pendingIntentRedirect &&
+                  navigationAction.isForMainFrame &&
+                  !navigationAction.hasGesture &&
+                  target != null) {
+                _pendingIntentRedirect = false;
+                if (mounted) {
+                  setState(() {
+                    _redirectUrl = target;
+                    _redirectController = null;
+                    _error = null;
+                  });
+                }
+                _logNavigation('REDIRECT_ISOLATED', url: target);
+                return NavigationActionPolicy.CANCEL;
+              }
+
               return NavigationActionPolicy.ALLOW;
             },
             onLoadStart: (controller, url) {
@@ -395,6 +447,76 @@ class _PlayerScreenState extends State<PlayerScreen>
                     ),
                   ),
                 ),
+              ),
+            ),
+          if (_redirectUrl != null)
+            Positioned.fill(
+              child: Stack(
+                children: [
+                  InAppWebView(
+                    key: ValueKey('redirect-${_redirectUrl}'),
+                    initialUrlRequest: URLRequest(url: _redirectUrl),
+                    initialSettings: InAppWebViewSettings(
+                      supportMultipleWindows: true,
+                      javaScriptCanOpenWindowsAutomatically: true,
+                      javaScriptEnabled: true,
+                      mediaPlaybackRequiresUserGesture: false,
+                    ),
+                    onWebViewCreated: (controller) {
+                      _redirectController = controller;
+                      _logNavigation('REDIRECT_WEBVIEW_CREATED', url: _redirectUrl);
+                      unawaited(_refreshBackState());
+                    },
+                    shouldOverrideUrlLoading: (controller, navigationAction) async {
+                      final target = navigationAction.request.url;
+                      _logNavigation(
+                        'REDIRECT_NAVIGATION_REQUEST',
+                        url: target,
+                        details: 'mainFrame=${navigationAction.isForMainFrame}, gesture=${navigationAction.hasGesture}',
+                      );
+                      if (target?.scheme.toLowerCase() == 'intent') {
+                        _logNavigation('REDIRECT_INTENT_BLOCKED', url: target);
+                        return NavigationActionPolicy.CANCEL;
+                      }
+                      return NavigationActionPolicy.ALLOW;
+                    },
+                    onLoadStart: (controller, url) {
+                      _logNavigation('REDIRECT_LOAD_START', url: url);
+                    },
+                    onLoadStop: (controller, url) {
+                      _logNavigation('REDIRECT_LOAD_STOP', url: url);
+                      unawaited(_refreshBackState());
+                    },
+                    onUpdateVisitedHistory: (controller, url, isReload) {
+                      _logNavigation(
+                        'REDIRECT_HISTORY_UPDATE',
+                        url: url,
+                        details: 'reload=$isReload',
+                      );
+                      unawaited(_refreshBackState());
+                    },
+                    onCloseWindow: (controller) {
+                      _logNavigation('REDIRECT_CLOSE_WINDOW');
+                      _closeRedirect();
+                    },
+                  ),
+                  Positioned(
+                    top: 12,
+                    right: 12,
+                    child: SafeArea(
+                      child: Material(
+                        color: Colors.black87,
+                        shape: const CircleBorder(),
+                        elevation: 6,
+                        child: IconButton(
+                          tooltip: 'Fechar redirecionamento e voltar ao vídeo',
+                          onPressed: _closeRedirect,
+                          icon: const Icon(Icons.close_rounded, color: Colors.white, size: 26),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
           if (_popupWindowId != null)
